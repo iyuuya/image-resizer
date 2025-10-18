@@ -9,6 +9,8 @@ type ResizedImage = {
   height: number
 }
 
+const DEFAULT_PATTERN = '{name}_{width}x{height}.{ext}'
+
 async function loadImage(file: File): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
     const url = URL.createObjectURL(file)
@@ -30,6 +32,10 @@ function getExtension(file: File, blob: Blob): string {
     switch (blob.type) {
       case 'image/jpeg':
         return 'jpg'
+      case 'image/gif':
+        return 'gif'
+      case 'image/bmp':
+        return 'bmp'
       case 'image/png':
         return 'png'
       case 'image/webp':
@@ -46,7 +52,45 @@ function getExtension(file: File, blob: Blob): string {
   return 'png'
 }
 
-async function resizeImage(file: File, maxWidth: number, maxHeight: number): Promise<ResizedImage> {
+function formatFileName(
+  pattern: string,
+  baseName: string,
+  width: number,
+  height: number,
+  extension: string,
+): string {
+  const fallback = `${baseName}_${width}x${height}.${extension}`
+  const template = pattern.trim() || DEFAULT_PATTERN
+  const replacements: Record<'name' | 'width' | 'height' | 'ext', string> = {
+    name: baseName,
+    width: `${width}`,
+    height: `${height}`,
+    ext: extension,
+  }
+
+  const replaced = template.replace(/\{(name|width|height|ext)\}/g, (_, key: keyof typeof replacements) => {
+    return replacements[key]
+  })
+
+  const trimmed = replaced.trim() || fallback
+
+  if (!template.includes('{ext}') && !trimmed.toLowerCase().endsWith(`.${extension.toLowerCase()}`)) {
+    return `${trimmed}.${extension}`
+  }
+
+  if (!trimmed.includes('.')) {
+    return `${trimmed}.${extension}`
+  }
+
+  return trimmed
+}
+
+async function resizeImage(
+  file: File,
+  maxWidth: number,
+  maxHeight: number,
+  pattern: string,
+): Promise<ResizedImage> {
   const image = await loadImage(file)
 
   let targetWidth = image.width
@@ -91,7 +135,7 @@ async function resizeImage(file: File, maxWidth: number, maxHeight: number): Pro
   const baseName = dotIndex === -1 ? originalName : originalName.slice(0, dotIndex)
   const extension = getExtension(file, blob)
 
-  const fileName = `${baseName}_${targetWidth}x${targetHeight}.${extension}`
+  const fileName = formatFileName(pattern, baseName, targetWidth, targetHeight, extension)
   const url = URL.createObjectURL(blob)
 
   return {
@@ -107,6 +151,7 @@ function App() {
   const [selectedFiles, setSelectedFiles] = useState<File[]>([])
   const [maxWidth, setMaxWidth] = useState<number>(256)
   const [maxHeight, setMaxHeight] = useState<number>(256)
+  const [fileNamePattern, setFileNamePattern] = useState<string>(DEFAULT_PATTERN)
   const [resizedImages, setResizedImages] = useState<ResizedImage[]>([])
   const [isProcessing, setIsProcessing] = useState(false)
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
@@ -141,7 +186,9 @@ function App() {
     setErrorMessage(null)
 
     try {
-      const results = await Promise.all(selectedFiles.map((file) => resizeImage(file, maxWidth, maxHeight)))
+      const results = await Promise.all(
+        selectedFiles.map((file) => resizeImage(file, maxWidth, maxHeight, fileNamePattern)),
+      )
       setResizedImages(results)
     } catch (error) {
       if (error instanceof Error) {
@@ -190,11 +237,16 @@ function App() {
     setMaxHeight(Math.max(1, Number.parseInt(event.target.value, 10) || 1))
   }
 
+  const handlePatternChange = (event: ChangeEvent<HTMLInputElement>) => {
+    setFileNamePattern(event.target.value)
+  }
+
   return (
     <div className="app">
       <header>
         <h1>画像一括リサイズ</h1>
         <p>画像をまとめてアップロードし、最大幅・最大高さを指定してリサイズします。</p>
+        <p>注意: ブラウザ上で処理するのでPCスペックによっては不安定になる場合があります。</p>
       </header>
 
       <section className="controls">
@@ -229,6 +281,28 @@ function App() {
           </label>
         </div>
 
+        <div className="pattern-input">
+          <label>
+            ファイル名パターン
+            <input
+              type="text"
+              value={fileNamePattern}
+              placeholder={DEFAULT_PATTERN}
+              onChange={handlePatternChange}
+            />
+          </label>
+          <p className="help">
+            例: サンプル.jpg → <code>{formatFileName(fileNamePattern, 'サンプル', maxWidth, maxHeight, 'jpg')}</code>
+          </p>
+          <p className="help">
+            プレースホルダー:
+            <code>{'{name}'}</code>
+            <code>{'{width}'}</code>
+            <code>{'{height}'}</code>
+            <code>{'{ext}'}</code>
+          </p>
+        </div>
+
         <div className="actions">
           <button
             type="button"
@@ -254,8 +328,8 @@ function App() {
           <>
             <h2>リサイズ結果</h2>
             <ul>
-              {resizedImages.map(({ fileName, url, width, height }) => (
-                <li key={fileName}>
+              {resizedImages.map(({ fileName, url, width, height }, index) => (
+                <li key={`${fileName}-${index}`}>
                   <figure>
                     <img
                       src={url}
